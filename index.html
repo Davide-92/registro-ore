@@ -536,16 +536,6 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
   <button class="bottom-item" data-page="festività" type="button"><span class="bottom-icon">★</span>Festività</button>
   <button class="bottom-item" data-page="impostazioni" type="button"><span class="bottom-icon">⚙</span>Settings</button>
 </div>
-<div id="backupReminder" style="display:none; position:fixed; bottom:90px; left:50%; transform:translateX(-50%); width:calc(100% - 40px); max-width:440px; z-index:999;">
-  <div style="background:var(--surface); border:1px solid var(--yellow); border-radius:var(--radius); padding:14px 16px; box-shadow:0 8px 32px rgba(0,0,0,0.4);">
-    <div style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--yellow);font-family:var(--mono);margin-bottom:6px;">💾 Backup consigliato</div>
-    <div style="font-size:13px;color:var(--text);margin-bottom:12px;" id="backupReminderMsg">Sono passati 7+ giorni dall'ultimo backup. Vuoi esportarlo ora?</div>
-    <div style="display:flex;gap:8px;">
-      <button id="backupReminderDo" style="flex:1;background:var(--yellow);border:none;border-radius:var(--radius-sm);color:#0d0d18;font-family:var(--sans);font-size:13px;font-weight:600;padding:10px;cursor:pointer;">💾 Fai backup ora</button>
-      <button id="backupReminderSnooze" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text2);font-family:var(--sans);font-size:13px;padding:10px;cursor:pointer;">Ricordami tra 7gg</button>
-    </div>
-  </div>
-</div>
 <div id="toast"></div>
 
 <script>
@@ -573,22 +563,6 @@ const getFestivita     = () => DB.get('festivita', getDefaultFestivita());
 const setFestivita     = f  => DB.set('festivita', f);
 const getLastBackup    = () => DB.get('lastBackup', null);
 const setLastBackup    = () => DB.set('lastBackup', new Date().toISOString());
-const getBackupSnoozed = () => DB.get('backupSnoozed', null);
-const setBackupSnoozed = () => DB.set('backupSnoozed', new Date().toISOString());
-
-function shouldShowBackupReminder() {
-  // Check if snoozed within last 7 days
-  const snoozed = getBackupSnoozed();
-  if (snoozed) {
-    const daysSinceSnoozed = (Date.now() - new Date(snoozed).getTime()) / (1000 * 60 * 60 * 24);
-    if (daysSinceSnoozed < 7) return false;
-  }
-  // Check if backup done within last 7 days
-  const last = getLastBackup();
-  if (!last) return Object.keys(getGiorni()).length > 0; // show if has data but never backed up
-  const daysSince = (Date.now() - new Date(last).getTime()) / (1000 * 60 * 60 * 24);
-  return daysSince >= 7;
-}
 
 function getDefaultFestivita() {
   return [
@@ -1180,17 +1154,7 @@ function saveDay() {
   showToast('Giornata salvata');
   setEliminati(getEliminati().filter(k => k !== currentDate));
   // Backup automatico: va avviato subito, il browser concede i permessi solo dopo un click
-  doBackup().then(ok => { if (!ok) setTimeout(checkBackupReminder, 600); });
-}
-
-function checkBackupReminder() {
-  if (!shouldShowBackupReminder()) return;
-  const last = getLastBackup();
-  const msg = last
-    ? `Ultimo backup: ${new Date(last).toLocaleDateString('it-IT')}. Sono passati 7+ giorni — vuoi esportarlo ora?`
-    : 'Non hai mai fatto un backup. Vuoi esportarlo ora per proteggere i tuoi dati?';
-  document.getElementById('backupReminderMsg').textContent = msg;
-  document.getElementById('backupReminder').style.display = 'block';
+  doBackup();
 }
 
 // ===== BACKUP =====
@@ -1304,7 +1268,6 @@ async function doBackup() {
     return false;
   }
   setLastBackup();
-  document.getElementById('backupReminder').style.display = 'none';
   showToast('Backup salvato!');
   return true;
 }
@@ -1646,14 +1609,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     showToast('Backup importato — ricarico...');
     setTimeout(() => location.reload(), 1200);
-  });
-
-  // ── Backup reminder buttons ──
-  document.getElementById('backupReminderDo').addEventListener('click', doBackup);
-  document.getElementById('backupReminderSnooze').addEventListener('click', () => {
-    setBackupSnoozed();
-    document.getElementById('backupReminder').style.display = 'none';
-    showToast('Ti ricorderò tra 7 giorni');
   });
 
   // ── Reset ──

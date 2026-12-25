@@ -12,7 +12,6 @@ Funziona direttamente nel browser, senza installazione, senza account, senza ser
 - Festività configurabili con aggiornamento automatico al cambio anno
 - Esportazione dati in formato XLSX (un foglio per mese con totali) e CSV
 - Backup automatico a ogni salvataggio e ripristino completo tramite file JSON
-- Reminder di backup se il backup non riesce e l'ultimo risale a 7 o più giorni prima
 - Funziona offline, dopo una prima apertura con connessione (vedi "Uso offline")
 
 ## Novità della versione 1.4
@@ -21,6 +20,7 @@ Funziona direttamente nel browser, senza installazione, senza account, senza ser
 - **Eliminazione giornate**: pulsante ✕ su ogni riga dell'Archivio, con richiesta di conferma
 - **Assenze per tutta la giornata**: gli orari di ingresso e uscita vengono svuotati automaticamente, e ricompaiono tornando a "Normale" o "Ore specifiche"
 - **Uso offline**: ora funziona davvero, tramite il file `sw.js`
+- **Rimosso il popup di promemoria backup**, sostituito dal backup automatico
 - **Nuova icona**: orologio stilizzato grigio chiaro su sfondo blu-violetto scuro
 - **Nuova festività**: 4 ottobre, San Francesco d'Assisi (aggiunta anche alle liste già salvate)
 - **Reset più sicuro**: se scegli di fare il backup prima del reset e il backup non riesce, i dati non vengono cancellati
