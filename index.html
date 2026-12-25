@@ -466,8 +466,15 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
       <div class="card-title">Backup e ripristino</div>
       <div class="setting-row">
         <div class="setting-label">
+          Backup automatico
+          <div class="setting-sub" id="backupDirLabel">Nessuna cartella scelta</div>
+        </div>
+        <button class="add-btn" id="backupDirBtn" type="button">📁 Scegli</button>
+      </div>
+      <div class="setting-row">
+        <div class="setting-label">
           Esporta backup
-          <div class="setting-sub">Scarica tutti i dati in un file JSON</div>
+          <div class="setting-sub">Salva ora tutti i dati in un file JSON</div>
         </div>
         <button class="add-btn" id="backupBtn" type="button">💾 Backup</button>
       </div>
@@ -494,7 +501,7 @@ html, body { height: 100%; background: var(--bg); color: var(--text); font-famil
         <button class="add-btn" id="resetBtn" type="button" style="border-color:var(--red);color:var(--red);">Reset</button>
       </div>
     </div>
-    <div class="ore-dovute-note">Versione 1.3 — Registro Ore PWA<br>Dati salvati localmente nel browser</div>
+    <div class="ore-dovute-note">Versione 1.4 — Registro Ore PWA<br>Dati salvati localmente nel browser</div>
   </div>
 </div>
 
@@ -551,6 +558,17 @@ const getSettings      = () => DB.get('settings',  { oreDovute: 8, pausaDefault:
 const setSettings      = s  => DB.set('settings', s);
 const getGiorni        = () => DB.get('giorni', {});
 const setGiorni        = g  => DB.set('giorni', g);
+const getEliminati     = () => DB.get('eliminati', []);
+const setEliminati     = e  => DB.set('eliminati', e);
+// Con assenza per tutta la giornata, gli orari di default salvati dalle versioni precedenti vanno ignorati
+function getOrari(d) {
+  const s = getSettings();
+  const assenzaIntera = d.tipo && d.tipo !== 'normale' && d.assenzaTutta !== false;
+  if (assenzaIntera && d.ingresso === (s.ingressoDefault ?? '08:30') && d.uscita === (s.uscitaDefault ?? '17:30')) {
+    return { ...d, ingresso: '', uscita: '' };
+  }
+  return d;
+}
 const getFestivita     = () => DB.get('festivita', getDefaultFestivita());
 const setFestivita     = f  => DB.set('festivita', f);
 const getLastBackup    = () => DB.get('lastBackup', null);
@@ -583,11 +601,23 @@ function getDefaultFestivita() {
     { data: '2026-06-02', nome: 'Festa della Repubblica' },
     { data: '2026-06-24', nome: 'Patrono' },
     { data: '2026-08-15', nome: 'Ferragosto' },
+    { data: '2026-10-04', nome: 'San Francesco d\'Assisi' },
     { data: '2026-11-01', nome: 'Ognissanti' },
     { data: '2026-12-08', nome: 'Immacolata' },
     { data: '2026-12-25', nome: 'Natale' },
     { data: '2026-12-26', nome: 'Santo Stefano' },
   ];
+}
+
+// Aggiunge il 4 ottobre anche a chi ha gia' una lista di festivita' salvata (una sola volta,
+// cosi' se lo elimini non ricompare)
+function addSanFrancesco() {
+  if (DB.get('sanFrancescoAggiunto', false)) return;
+  const fest = getFestivita();
+  if (!fest.some(f => f.data.slice(5) === '10-04')) {
+    setFestivita([...fest, { data: `${getSettings().anno}-10-04`, nome: 'San Francesco d\'Assisi' }]);
+  }
+  DB.set('sanFrancescoAggiunto', true);
 }
 
 // ===== STATE =====
@@ -729,7 +759,9 @@ function updateDateDisplay() {
 
 // ===== LOAD DAY =====
 function loadDayData(dateStr) {
-  const giorni = getGiorni(), d = giorni[dateStr], s = getSettings();
+  const giorni = getGiorni(), s = getSettings();
+  const d = giorni[dateStr] && getOrari(giorni[dateStr]);
+  orariRimossi = null;
   if (d) {
     document.getElementById('ingressoInput').value = d.ingresso || '';
     document.getElementById('uscitaInput').value   = d.uscita   || '';
@@ -751,10 +783,31 @@ function loadDayData(dateStr) {
     assenzaMinuti = s.oreDovute * 30;
     document.getElementById('noteInput').value = '';
   }
+  // Giorno salvato come assenza intera senza orari: se si torna indietro si ripropongono i default
+  if (tipoGiornata !== 'normale' && assenzaTutta && !document.getElementById('ingressoInput').value && !document.getElementById('uscitaInput').value) {
+    const isWorkDay = !isWeekend(dateStr) && !isFestivo(dateStr);
+    orariRimossi = isWorkDay
+      ? { ingresso: s.ingressoDefault ?? '08:30', uscita: s.uscitaDefault ?? '17:30' }
+      : { ingresso: '', uscita: '' };
+  }
   updatePausaDisplay();
   updateTipoButtons();
   updateAssenzaSection();
   renderResult();
+}
+
+// Assenza per tutta la giornata: svuota gli orari. Se si cambia idea, li ripristina.
+let orariRimossi = null;
+function syncOrariAssenza() {
+  const ing = document.getElementById('ingressoInput');
+  const usc = document.getElementById('uscitaInput');
+  if (tipoGiornata !== 'normale' && assenzaTutta) {
+    if (ing.value || usc.value) orariRimossi = { ingresso: ing.value, uscita: usc.value };
+    ing.value = ''; usc.value = '';
+  } else if (orariRimossi) {
+    if (!ing.value && !usc.value) { ing.value = orariRimossi.ingresso; usc.value = orariRimossi.uscita; }
+    orariRimossi = null;
+  }
 }
 
 function updatePausaDisplay() {
@@ -808,7 +861,7 @@ function renderArchivio() {
   }
 
   function eccForKey(k) {
-    const d = giorni[k];
+    const d = getOrari(giorni[k]);
     if (!d.ingresso || !d.uscita) return 0;
     const tipo = d.tipo || 'normale';
     const aT   = d.assenzaTutta !== false;
@@ -845,7 +898,7 @@ function renderArchivio() {
     const [y, m] = mo.split('-');
     let mEcc = 0, inner = '';
     byMonth[mo].sort((a,b) => b.localeCompare(a)).forEach(k => {
-      const d    = giorni[k];
+      const d    = getOrari(giorni[k]);
       const ecc  = eccForKey(k);
       mEcc += ecc;
       const tipo = d.tipo || 'normale';
@@ -871,6 +924,7 @@ function renderArchivio() {
         ${tagHtml}
         ${hasNote ? `<button class="note-indicator" onclick="toggleNote(event,'note-${k}')" title="Vedi note">📝</button>` : ''}
         <div class="day-row-diff ${eccCls}">${eccStr}</div>
+        <button class="festivity-btn del" type="button" onclick="deleteDay(event,'${k}')" title="Elimina giornata" aria-label="Elimina giornata">✕</button>
         ${hasNote ? `<div id="note-${k}" class="day-note-text" style="display:none;width:100%;padding:6px 0 2px;">${noteStr}</div>` : ''}
       </div>`;
     });
@@ -994,7 +1048,7 @@ function buildAllDaysForExport() {
   const cur  = new Date(start);
   while (cur <= end) {
     const ds   = [cur.getFullYear(), String(cur.getMonth()+1).padStart(2,'0'), String(cur.getDate()).padStart(2,'0')].join('-');
-    const d    = giorni[ds] || {};
+    const d    = getOrari(giorni[ds] || {});
     const tipo = d.tipo || 'normale';
     const aT   = d.assenzaTutta !== false;
     const aM   = d.assenzaMinuti || s.oreDovute * 30;
@@ -1124,8 +1178,9 @@ function saveDay() {
   btn.textContent = '✓ Salvato!'; btn.classList.add('saved');
   setTimeout(() => { btn.textContent = 'Salva giornata'; btn.classList.remove('saved'); }, 1800);
   showToast('Giornata salvata');
-  // Check backup reminder after a short delay
-  setTimeout(checkBackupReminder, 600);
+  setEliminati(getEliminati().filter(k => k !== currentDate));
+  // Backup automatico: va avviato subito, il browser concede i permessi solo dopo un click
+  doBackup().then(ok => { if (!ok) setTimeout(checkBackupReminder, 600); });
 }
 
 function checkBackupReminder() {
@@ -1138,25 +1193,136 @@ function checkBackupReminder() {
   document.getElementById('backupReminder').style.display = 'block';
 }
 
-function doBackup() {
-  const backup = {
-    version: '1.3',
+// ===== BACKUP =====
+// Nome fisso: ogni backup sostituisce il precedente
+const BACKUP_FILE = 'registro-ore_backup.json';
+// Copia di sicurezza, scritta se il nuovo backup farebbe sparire giorni non eliminati da te
+const BACKUP_PREV_FILE = 'registro-ore_backup_precedente.json';
+
+const hasFolderAccess = 'showDirectoryPicker' in window && 'indexedDB' in window;
+let backupDir = null; // handle della cartella scelta
+
+// L'handle della cartella si può conservare solo in IndexedDB, non in localStorage
+function idbRequest(mode, fn) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('registro-ore', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('handles');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('handles', mode);
+      const req = fn(tx.objectStore('handles'));
+      tx.oncomplete = () => { open.result.close(); resolve(req.result); };
+      tx.onerror = () => { open.result.close(); reject(tx.error); };
+    };
+  });
+}
+
+function updateBackupDirLabel() {
+  const el = document.getElementById('backupDirLabel');
+  if (!hasFolderAccess) {
+    el.textContent = 'Non supportata da questo browser: il file viene scaricato in Download';
+    document.getElementById('backupDirBtn').style.display = 'none';
+    return;
+  }
+  el.textContent = backupDir ? `Cartella: ${backupDir.name}` : 'Nessuna cartella scelta';
+}
+
+async function loadBackupDir() {
+  if (hasFolderAccess) {
+    try { backupDir = await idbRequest('readonly', s => s.get('backupDir')) || null; } catch { backupDir = null; }
+  }
+  updateBackupDirLabel();
+}
+
+async function chooseBackupDir() {
+  backupDir = await window.showDirectoryPicker({ id: 'registro-ore-backup', mode: 'readwrite' });
+  try { await idbRequest('readwrite', s => s.put(backupDir, 'backupDir')); } catch {}
+  updateBackupDirLabel();
+}
+
+function buildBackupJson() {
+  return JSON.stringify({
+    version: '1.4',
     exportedAt: new Date().toISOString(),
     settings: getSettings(),
     giorni: getGiorni(),
     festivita: getFestivita()
-  };
-  const json = JSON.stringify(backup, null, 2);
-  const date = todayStr();
-  const a = Object.assign(document.createElement('a'), {
-    href: URL.createObjectURL(new Blob([json], { type: 'application/json' })),
-    download: `registro-ore_backup_${date}.json`
-  });
-  a.click();
+  }, null, 2);
+}
+
+async function writeFileInDir(name, content) {
+  const handle = await backupDir.getFileHandle(name, { create: true });
+  const w = await handle.createWritable();
+  await w.write(content);
+  await w.close();
+}
+
+async function writeBackupToDir() {
+  const opts = { mode: 'readwrite' };
+  if (await backupDir.queryPermission(opts) !== 'granted' && await backupDir.requestPermission(opts) !== 'granted') {
+    throw new Error('permesso negato');
+  }
+
+  let old = null;
+  try {
+    old = await (await (await backupDir.getFileHandle(BACKUP_FILE)).getFile()).text();
+  } catch (e) {
+    if (e.name !== 'NotFoundError') throw e;
+  }
+
+  if (old) {
+    let losesData = true; // un file illeggibile va comunque conservato
+    try {
+      const current = getGiorni(), deleted = getEliminati();
+      losesData = Object.keys(JSON.parse(old).giorni || {}).some(k => !current[k] && !deleted.includes(k));
+    } catch {}
+    if (losesData) await writeFileInDir(BACKUP_PREV_FILE, old);
+  }
+
+  await writeFileInDir(BACKUP_FILE, buildBackupJson());
+}
+
+async function doBackup() {
+  try {
+    if (hasFolderAccess) {
+      if (!backupDir) await chooseBackupDir();
+      await writeBackupToDir();
+    } else {
+      const a = Object.assign(document.createElement('a'), {
+        href: URL.createObjectURL(new Blob([buildBackupJson()], { type: 'application/json' })),
+        download: BACKUP_FILE
+      });
+      a.click();
+    }
+  } catch (e) {
+    if (e.name === 'NotFoundError') { // cartella spostata o cancellata
+      backupDir = null;
+      try { await idbRequest('readwrite', s => s.delete('backupDir')); } catch {}
+      updateBackupDirLabel();
+    }
+    showToast(e.name === 'AbortError' ? 'Backup non eseguito: nessuna cartella' : 'Backup non riuscito', 'error');
+    return false;
+  }
   setLastBackup();
   document.getElementById('backupReminder').style.display = 'none';
-  showToast('Backup esportato!');
+  showToast('Backup salvato!');
+  return true;
 }
+
+// ===== ELIMINA GIORNO =====
+function deleteDay(e, dateStr) {
+  e.stopPropagation();
+  if (!confirm(`Eliminare le ore del ${formatDateDisplay(dateStr)}?`)) return;
+  const giorni = getGiorni();
+  delete giorni[dateStr];
+  setGiorni(giorni);
+  setEliminati([...new Set([...getEliminati(), dateStr])]);
+  if (dateStr === currentDate) updateDateDisplay(); // ricarica il modulo della pagina Oggi
+  renderArchivio();
+  showToast('Giornata eliminata');
+  doBackup();
+}
+window.deleteDay = deleteDay;
 
 // ===== SETTINGS =====
 function initSettings() {
@@ -1206,6 +1372,7 @@ function saveSettings() {
 
 // ===== BOOT =====
 document.addEventListener('DOMContentLoaded', () => {
+  addSanFrancesco();
   initSettings();
   currentDate = todayStr();
   updateDateDisplay();
@@ -1263,7 +1430,7 @@ document.addEventListener('DOMContentLoaded', () => {
       const isFest  = isFestivo(ds);
       const isTod   = ds === today;
       const isSel   = ds === currentDate;
-      const dayData = giorni[ds];
+      const dayData = giorni[ds] && getOrari(giorni[ds]);
 
       let cls = 'cal-day';
       if (isWknd)  cls += ' weekend';
@@ -1329,18 +1496,18 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('tag-'+t).addEventListener('click', () => {
       tipoGiornata = t;
       if (t === 'normale') assenzaTutta = true;
-      updateTipoButtons(); updateAssenzaSection(); renderResult();
+      updateTipoButtons(); updateAssenzaSection(); syncOrariAssenza(); renderResult();
     });
   });
 
   // ── Assenza toggle ──
   document.getElementById('assenzaTuttaGiornataBtn').addEventListener('click', () => {
-    assenzaTutta = true; updateAssenzaSection(); renderResult();
+    assenzaTutta = true; updateAssenzaSection(); syncOrariAssenza(); renderResult();
   });
   document.getElementById('assenzaParzialeBtn').addEventListener('click', () => {
     assenzaTutta = false;
     if (!assenzaMinuti) assenzaMinuti = getSettings().oreDovute * 30;
-    updateAssenzaSection(); renderResult();
+    updateAssenzaSection(); syncOrariAssenza(); renderResult();
   });
 
   // ── Stepper ore assenza (step 30 min) ──
@@ -1407,6 +1574,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // ── Backup ──
   document.getElementById('backupBtn').addEventListener('click', doBackup);
+  document.getElementById('backupDirBtn').addEventListener('click', async () => {
+    try { await chooseBackupDir(); } catch { return; } // scelta annullata
+    doBackup();
+  });
+  loadBackupDir();
 
   // ── Import ──
   let importedData = null;
@@ -1462,7 +1634,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!confirm(msg)) return;
 
     if (importedData.giorni)    setGiorni(importedData.giorni);
-    if (importedData.festivita) setFestivita(importedData.festivita);
+    if (importedData.festivita) { setFestivita(importedData.festivita); localStorage.removeItem('sanFrancescoAggiunto'); }
     if (importedData.settings)  setSettings(importedData.settings);
 
     // Reset UI state
@@ -1495,10 +1667,12 @@ document.addEventListener('DOMContentLoaded', () => {
         `⚠️ Stai per cancellare ${nGiorni} giorni registrati.\n\nUltimo backup: ${lastStr}\n\nVuoi prima esportare un backup?\n\nPremi OK per fare il backup ora, Annulla per saltare e cancellare direttamente.`
       );
       if (choice) {
-        doBackup();
-        setTimeout(() => {
-          if (confirm('Backup esportato. Procedere con il reset?')) { localStorage.clear(); location.reload(); }
-        }, 500);
+        doBackup().then(ok => {
+          if (!ok) return; // senza backup non si cancella nulla
+          setTimeout(() => {
+            if (confirm('Backup salvato. Procedere con il reset?')) { localStorage.clear(); location.reload(); }
+          }, 500);
+        });
         return;
       }
     }
@@ -1518,10 +1692,39 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(()=>{});
 }
 
-// ===== MANIFEST =====
-const mL = document.createElement('link'); mL.rel = 'manifest';
-mL.href = URL.createObjectURL(new Blob([JSON.stringify({ name:'Registro Ore', short_name:'Registro Ore', start_url:'.', display:'standalone', background_color:'#0d0d18', theme_color:'#1a1a2e', icons:[{src:"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='40' fill='%231a1a2e'/%3E%3Ccircle cx='96' cy='96' r='52' stroke='%236c63ff' stroke-width='8' fill='none'/%3E%3Cline x1='96' y1='96' x2='96' y2='54' stroke='%236c63ff' stroke-width='6' stroke-linecap='round'/%3E%3Cline x1='96' y1='96' x2='124' y2='110' stroke='%23ff6584' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E",sizes:'192x192',type:'image/svg+xml'}] })], {type:'application/json'}));
-document.head.appendChild(mL);
+// ===== ICONA + MANIFEST =====
+// Orologio stilizzato (solo contorno) grigio chiaro su blu-viola scuro ("ore registrate").
+// Il contenuto resta nella zona centrale, così non viene tagliato dalle maschere Android.
+const ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+<rect width="512" height="512" fill="#17153a"/>
+<circle cx="256" cy="256" r="160" fill="none" stroke="#e8e8f0" stroke-width="24"/>
+<path d="M256 160v100l66 40" fill="none" stroke="#e8e8f0" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>`;
+const ICON_URL = 'data:image/svg+xml,' + encodeURIComponent(ICON_SVG);
+
+function addHeadLink(rel, href) {
+  const l = Object.assign(document.createElement('link'), { rel, href });
+  document.head.appendChild(l);
+}
+
+function addManifest(icons) {
+  addHeadLink('manifest', URL.createObjectURL(new Blob([JSON.stringify({ name:'Registro Ore', short_name:'Registro Ore', start_url:'.', display:'standalone', background_color:'#0d0d18', theme_color:'#1a1a2e', icons })], {type:'application/json'})));
+}
+
+addHeadLink('icon', ICON_URL);
+
+// iOS e Android richiedono anche versioni PNG: le genero dallo stesso SVG
+const iconImg = new Image();
+iconImg.onload = () => {
+  const toPng = size => {
+    const c = document.createElement('canvas'); c.width = c.height = size;
+    c.getContext('2d').drawImage(iconImg, 0, 0, size, size);
+    return c.toDataURL('image/png');
+  };
+  addHeadLink('apple-touch-icon', toPng(180));
+  addManifest([192, 512].map(n => ({ src: toPng(n), sizes: `${n}x${n}`, type: 'image/png', purpose: 'any maskable' })));
+};
+iconImg.src = ICON_URL;
 </script>
 </body>
 </html>
