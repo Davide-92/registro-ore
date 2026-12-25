@@ -1686,10 +1686,10 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('installClose').addEventListener('click', () => document.getElementById('installBanner').classList.add('hidden'));
 });
 
-// ===== SERVICE WORKER =====
-if ('serviceWorker' in navigator) {
-  const swBlob = new Blob([`const C='tl-v2';self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(['/']))));self.addEventListener('fetch',e=>e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request).catch(()=>caches.match('/')))));`], {type:'application/javascript'});
-  navigator.serviceWorker.register(URL.createObjectURL(swBlob)).catch(()=>{});
+// ===== SERVICE WORKER (uso offline) =====
+// Funziona solo da un sito https (o localhost), non aprendo il file dal disco
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  navigator.serviceWorker.register('sw.js').catch(e => console.warn('Uso offline non disponibile:', e));
 }
 
 // ===== ICONA + MANIFEST =====
@@ -1708,7 +1708,7 @@ function addHeadLink(rel, href) {
 }
 
 function addManifest(icons) {
-  addHeadLink('manifest', URL.createObjectURL(new Blob([JSON.stringify({ name:'Registro Ore', short_name:'Registro Ore', start_url:'.', display:'standalone', background_color:'#0d0d18', theme_color:'#1a1a2e', icons })], {type:'application/json'})));
+  addHeadLink('manifest', URL.createObjectURL(new Blob([JSON.stringify({ name:'Registro Ore', short_name:'Registro Ore', start_url: location.href.split('#')[0], display:'standalone', background_color:'#0d0d18', theme_color:'#1a1a2e', icons })], {type:'application/json'})));
 }
 
 addHeadLink('icon', ICON_URL);
